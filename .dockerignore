@@ -1,0 +1,10 @@
+node_modules
+.git
+.agents
+balancer/.nginx
+balancer/logs
+balancer/temp
+balancer/runtime.nginx.conf
+scaler/state.json
+Auto-Scaling-Web-App-Report.pdf
+*.log

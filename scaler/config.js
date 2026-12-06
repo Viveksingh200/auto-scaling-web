@@ -28,7 +28,7 @@ function loadConfig() {
     minInstances,
     maxInstances,
     baseWorkerPort: Math.floor(envNum('BASE_PORT', 3001, 1024)),
-    preferredNginxPort: Math.floor(envNum('NGINX_PORT', 8080, 1024)),
+    preferredNginxPort: Math.floor(envNum('NGINX_PORT', envNum('PORT', 8080, 1024), 1024)),
     preferredTelemetryPort: Math.floor(envNum('SCALER_PORT', 9090, 1024)),
 
     pollIntervalMs: envNum('POLL_INTERVAL_MS', 2000, 500),

@@ -119,6 +119,10 @@ class NginxManager {
     ];
     for (const dir of dirs) {
       await fs.promises.mkdir(dir, { recursive: true });
+      if (process.platform !== 'win32') {
+        // Ensure dropped-privilege Nginx workers (e.g. www-data on Linux) can write temp/logs
+        await fs.promises.chmod(dir, 0o777).catch(() => {});
+      }
     }
 
     // Truncate logs at clean boot so stale records from prior sessions do not skew metrics
@@ -140,12 +144,17 @@ class NginxManager {
 
   async writeRuntimeConfig() {
     const baseConfig = await fs.promises.readFile(this.templateConfigPath, 'utf8');
-    const updated = baseConfig
+    let updated = baseConfig
       .replace(/listen\s+\d+;/, `listen ${this.activePort};`)
       .replace(
         /proxy_pass\s+http:\/\/127\.0\.0\.1:\d+\/api\/cluster;/,
         `proxy_pass http://127.0.0.1:${this.telemetryPort}/api/cluster;`
       );
+
+    if (process.platform !== 'win32' && !/^\s*daemon\s+/m.test(updated)) {
+      updated = `daemon off;\n${updated}`;
+    }
+
     await atomicWriteFile(this.runtimeConfigPath, updated);
   }
 

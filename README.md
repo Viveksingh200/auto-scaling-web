@@ -120,7 +120,7 @@ npm.cmd test
 | `MIN_INSTANCES` | `2` | Minimum worker instances |
 | `MAX_INSTANCES` | `6` | Maximum worker instances |
 | `BASE_PORT` | `3001` | Starting port for backend workers |
-| `NGINX_PORT` | `8080` | Preferred Nginx port (falls back if busy) |
+| `NGINX_PORT` | `PORT` or `8080` | Preferred Nginx port (uses `NGINX_PORT`, then `PORT`, else `8080`; falls back if busy) |
 | `SCALER_PORT` | `9090` | Preferred scaler telemetry port |
 | `POLL_INTERVAL_MS` | `2000` | Health and metrics poll interval |
 | `METRICS_WINDOW_MS` | `8000` | Sliding window for RPS and latency |
@@ -129,4 +129,29 @@ npm.cmd test
 | `SCALE_OUT_LATENCY_MS` | `350` | Avg response latency threshold (ms) for scale-out |
 | `SCALE_OUT_COOLDOWN_MS` | `6000` | Cooldown after scaling before next scale-out |
 | `SCALE_IN_COOLDOWN_MS` | `8000` | Cooldown after scaling before next scale-in |
-# auto-scaling-web
+
+## Deploying on Render (Docker)
+
+This repository includes a `Dockerfile`, `.dockerignore`, and `render.yaml` Blueprint for running Nginx, the Node.js auto-scaler, and worker processes together inside a single Linux container.
+
+### Option A: Deploy via Render Blueprint (`render.yaml`)
+
+1. Push the repository to GitHub or GitLab.
+2. In the Render dashboard, select **New +** -> **Blueprint** and connect the repository.
+3. Render automatically reads `render.yaml` (`runtime: docker`, `plan: free`, `healthCheckPath: /health`, `MIN_INSTANCES=2`, `MAX_INSTANCES=4`).
+
+### Option B: Manual Docker Web Service
+
+1. In Render, select **New +** -> **Web Service** and connect the repository.
+2. Choose **Docker** as the language/runtime.
+3. Set **Health Check Path** to `/health`.
+4. Add environment variables as needed (recommended on Free 512 MB RAM tier: `MIN_INSTANCES=2`, `MAX_INSTANCES=4`).
+
+Render injects `PORT` dynamically at runtime. `scaler/config.js` binds Nginx to `PORT` (when `NGINX_PORT` is unset), while worker processes listen internally on `127.0.0.1:3001+` and Nginx runs in foreground mode (`daemon off;`) on Linux.
+
+Once live, point the local load generator at your deployed URL to observe scale-out and scale-in on the live dashboard:
+
+```powershell
+node loadtest/index.js --url https://<your-service>.onrender.com/api/work?ms=150 --concurrency 12 --duration 25 --watch 35
+```
+

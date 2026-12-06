@@ -1,0 +1,19 @@
+services:
+  - type: web
+    name: autoscaling-loadbalancer-demo
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: MIN_INSTANCES
+        value: "2"
+      - key: MAX_INSTANCES
+        value: "4"
+      - key: BASE_PORT
+        value: "3001"
+      - key: SCALER_PORT
+        value: "9090"
