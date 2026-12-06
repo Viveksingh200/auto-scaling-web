@@ -1,0 +1,7 @@
+node_modules/
+balancer/.nginx/
+balancer/logs/
+balancer/temp/
+balancer/runtime.nginx.conf
+scaler/state.json
+*.log

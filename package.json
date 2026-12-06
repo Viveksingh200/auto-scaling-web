@@ -1,0 +1,25 @@
+{
+  "name": "autoscaling-loadbalancer-demo",
+  "version": "1.0.0",
+  "description": "Local Auto-Scaling Web App with Nginx Load Balancing in Node.js",
+  "private": true,
+  "scripts": {
+    "start": "node scaler/index.js",
+    "app": "node app/server.js",
+    "build:css": "tailwindcss -i app/src/input.css -o app/public/styles.css --minify",
+    "watch:css": "tailwindcss -i app/src/input.css -o app/public/styles.css --watch",
+    "loadtest": "node loadtest/index.js",
+    "setup:nginx": "node balancer/setup-nginx.js",
+    "test": "node loadtest/verify.js"
+  },
+  "dependencies": {
+    "express": "^4.21.2"
+  },
+  "engines": {
+    "node": ">=18.0.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/cli": "^4.3.5",
+    "tailwindcss": "^4.3.5"
+  }
+}

@@ -1,0 +1,608 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Auto-Scaling Web Cluster · Load Balancer Dashboard</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body class="min-h-screen bg-canvas text-ink font-sans antialiased">
+  <!-- Top Navigation (DESIGN.md nav-bar) -->
+  <header class="sticky top-0 z-20 bg-canvas border-b border-hairline">
+    <div class="max-w-[1200px] mx-auto px-6 py-3 flex flex-wrap items-center justify-between gap-4">
+      <div class="flex items-center gap-6">
+        <a href="#overview" class="inline-flex items-center gap-2.5 text-ink no-underline">
+          <svg width="20" height="18" viewBox="0 0 20 18" fill="none" aria-hidden="true">
+            <path d="M10 1L19 17H1L10 1Z" fill="#171717" />
+          </svg>
+          <span class="text-sm font-semibold tracking-[-0.02em] text-ink">Auto-Scale Cluster</span>
+        </a>
+
+        <nav class="hidden md:flex items-center gap-1" aria-label="Dashboard Sections">
+          <a href="#overview" class="rounded-sm px-3 py-1.5 text-sm text-body hover:text-ink hover:bg-hairline-soft transition-colors no-underline">Overview</a>
+          <a href="#instances" class="rounded-sm px-3 py-1.5 text-sm text-body hover:text-ink hover:bg-hairline-soft transition-colors no-underline">Instances</a>
+          <a href="#telemetry" class="rounded-sm px-3 py-1.5 text-sm text-body hover:text-ink hover:bg-hairline-soft transition-colors no-underline">Telemetry</a>
+          <a href="#requests" class="rounded-sm px-3 py-1.5 text-sm text-body hover:text-ink hover:bg-hairline-soft transition-colors no-underline">Requests</a>
+        </nav>
+      </div>
+
+      <div class="flex items-center gap-4">
+        <span id="navPortText" class="hidden sm:inline font-mono text-xs text-mute">proxy :8080</span>
+        <span id="headerStateWrap" class="font-mono text-xs text-body uppercase tracking-wide">
+          <span id="headerStateText">Connecting</span>
+        </span>
+        <button id="togglePollBtn" type="button" class="btn-app-ghost">Pause Polling</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- Flat Stark Monochrome Header Band (no gradient, no badges) -->
+  <section class="bg-canvas border-b border-hairline">
+    <div class="max-w-[1200px] mx-auto px-6 py-10 sm:py-12">
+      <div class="max-w-3xl">
+        <p id="headerSubtitle" class="mono-eyebrow text-mute mb-2.5">
+          Nginx Load Balancer (:8080) · Stateless Node.js Runtime
+        </p>
+        <h1 class="text-[32px] leading-[36px] sm:text-[44px] sm:leading-[46px] font-semibold tracking-[-0.04em] text-ink m-0">
+          Auto-Scaling Web Cluster
+        </h1>
+        <p class="mt-3 text-[15px] leading-[23px] text-body max-w-2xl">
+          Stateless Express workers behind an Nginx reverse proxy with round-robin balancing, active <code class="font-mono text-sm text-ink">/health</code> probes, failover retries, and cooldown-protected horizontal scaling.
+        </p>
+
+        <div class="mt-6 flex flex-wrap items-center gap-2.5">
+          <button id="sendBurstBtn" type="button" class="btn-app-primary">Send 15 Burst</button>
+          <button id="sendOneBtn" type="button" class="btn-app-secondary">Send 1 Request</button>
+
+          <label class="inline-flex items-center gap-2 h-[38px] rounded-sm border border-hairline bg-canvas-elevated px-3 text-sm text-body" title="Simulated async work latency in milliseconds">
+            <span class="font-mono text-xs text-mute uppercase">Work ms</span>
+            <input
+              id="workMsInput"
+              type="number"
+              min="0"
+              max="5000"
+              value="150"
+              class="w-16 rounded-sm border border-hairline bg-canvas px-2 py-1 font-mono text-sm text-ink focus:outline-none focus:border-link"
+            />
+          </label>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Content -->
+  <main class="max-w-[1200px] mx-auto px-6 py-10 space-y-10">
+    <!-- Interactive Probe Result Line -->
+    <div
+      id="probeBanner"
+      class="hidden hairline-card px-4 py-3 text-sm text-ink items-center justify-between gap-3 border-link/30"
+      role="status"
+      aria-live="polite"
+    >
+      <div class="flex items-center">
+        <span id="probeBannerText" class="font-mono text-xs sm:text-sm text-ink"></span>
+      </div>
+    </div>
+
+    <!-- 4-Up KPI Strip -->
+    <section id="overview" aria-label="Cluster Summary">
+      <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <article class="hairline-card p-6">
+          <p class="mono-eyebrow text-mute mb-2">Active Instances</p>
+          <p id="kpiInstances" class="text-[32px] leading-[40px] font-semibold tracking-[-0.04em] tabular-nums text-ink">-- / --</p>
+          <p id="kpiInstancesSub" class="mt-2 text-xs text-body">Waiting for telemetry...</p>
+        </article>
+
+        <article class="hairline-card p-6">
+          <p class="mono-eyebrow text-mute mb-2">Request Rate (Window)</p>
+          <p id="kpiRps" class="text-[32px] leading-[40px] font-semibold tracking-[-0.04em] tabular-nums text-ink">0.0 <span class="text-base font-normal text-mute tracking-normal">req/s</span></p>
+          <p id="kpiRpsSub" class="mt-2 text-xs text-body">Total proxied: 0</p>
+        </article>
+
+        <article class="hairline-card p-6">
+          <p class="mono-eyebrow text-mute mb-2">Avg Response Time</p>
+          <p id="kpiLatency" class="text-[32px] leading-[40px] font-semibold tracking-[-0.04em] tabular-nums text-ink">0.0 <span class="text-base font-normal text-mute tracking-normal">ms</span></p>
+          <p id="kpiLatencySub" class="mt-2 text-xs text-body">Threshold: --</p>
+        </article>
+
+        <article class="hairline-card p-6">
+          <p class="mono-eyebrow text-mute mb-2">Scaling State</p>
+          <p id="kpiScalingState" class="text-[24px] leading-[40px] font-semibold tracking-[-0.03em] text-ink truncate">--</p>
+          <p id="kpiScalingSub" class="mt-2 text-xs text-body truncate">Monitoring cluster load</p>
+        </article>
+      </div>
+    </section>
+
+    <!-- Active Backend Instances -->
+    <section id="instances" class="space-y-4">
+      <div class="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <p class="mono-eyebrow text-mute">Workers</p>
+          <h2 class="text-[20px] leading-[28px] font-semibold tracking-[-0.02em] text-ink mt-1">Active Backend Instances</h2>
+        </div>
+        <span id="instancesMeta" class="font-mono text-xs text-mute">Load distribution &amp; health probes</span>
+      </div>
+
+      <div id="instancesGrid" class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+        <div class="hairline-card p-6 col-span-full text-center text-sm text-mute">
+          Loading active instances...
+        </div>
+      </div>
+    </section>
+
+    <!-- Telemetry & Events -->
+    <section id="telemetry" class="grid grid-cols-1 lg:grid-cols-12 gap-4">
+      <article class="hairline-card p-6 lg:col-span-7 flex flex-col">
+        <div class="flex items-center justify-between gap-2 mb-4">
+          <div>
+            <p class="mono-eyebrow text-mute">Metrics</p>
+            <h2 class="text-[20px] leading-[28px] font-semibold tracking-[-0.02em] text-ink mt-0.5">Traffic &amp; Scale Timeline</h2>
+          </div>
+          <span id="timelineMeta" class="font-mono text-xs text-mute">Last 60s</span>
+        </div>
+
+        <div class="flex-1 rounded-sm border border-hairline bg-canvas p-3 flex items-center justify-center min-h-[200px]">
+          <svg id="timelineSvg" viewBox="0 0 560 165" class="w-full h-[165px]" preserveAspectRatio="none" aria-label="Cluster RPS and instance count timeline"></svg>
+        </div>
+
+        <div class="mt-3 flex items-center gap-5 text-xs text-body">
+          <span class="inline-flex items-center gap-2">
+            <span class="w-3 h-0.5 bg-link inline-block"></span>
+            RPS (req/s)
+          </span>
+          <span class="inline-flex items-center gap-2">
+            <svg width="14" height="2" viewBox="0 0 14 2" aria-hidden="true">
+              <line x1="0" y1="1" x2="14" y2="1" stroke="#171717" stroke-width="2" stroke-dasharray="3 2" />
+            </svg>
+            Active Instances
+          </span>
+        </div>
+      </article>
+
+      <article class="hairline-card p-6 lg:col-span-5 flex flex-col">
+        <div class="flex items-center justify-between gap-2 mb-4">
+          <div>
+            <p class="mono-eyebrow text-mute">Controller</p>
+            <h2 class="text-[20px] leading-[28px] font-semibold tracking-[-0.02em] text-ink mt-0.5">Scaling &amp; Health Events</h2>
+          </div>
+          <span id="eventsMeta" class="font-mono text-xs text-mute">Live log</span>
+        </div>
+
+        <div id="eventsList" class="flex-1 max-h-[235px] overflow-y-auto space-y-2 pr-1">
+          <div class="py-8 text-center text-sm text-mute">Waiting for controller events...</div>
+        </div>
+      </article>
+    </section>
+
+    <!-- Recent Proxied Requests -->
+    <section id="requests" class="space-y-4">
+      <div class="flex flex-wrap items-end justify-between gap-2">
+        <div>
+          <p class="mono-eyebrow text-mute">Access Log</p>
+          <h2 class="text-[20px] leading-[28px] font-semibold tracking-[-0.02em] text-ink mt-1">Recent Proxied Requests</h2>
+        </div>
+        <span id="recentMeta" class="font-mono text-xs text-mute">Latest requests routed through Nginx</span>
+      </div>
+
+      <div class="hairline-card overflow-hidden">
+        <div class="overflow-x-auto">
+          <table class="w-full text-left border-collapse text-sm">
+            <thead>
+              <tr class="border-b border-hairline bg-canvas">
+                <th class="py-2.5 px-4 mono-eyebrow text-mute">Time</th>
+                <th class="py-2.5 px-4 mono-eyebrow text-mute">Method &amp; Path</th>
+                <th class="py-2.5 px-4 mono-eyebrow text-mute">Status</th>
+                <th class="py-2.5 px-4 mono-eyebrow text-mute">Instance ID</th>
+                <th class="py-2.5 px-4 mono-eyebrow text-mute">Upstream</th>
+                <th class="py-2.5 px-4 mono-eyebrow text-mute text-right">Response Time</th>
+              </tr>
+            </thead>
+            <tbody id="recentRequestsBody" class="divide-y divide-hairline">
+              <tr>
+                <td colspan="6" class="py-8 px-4 text-center text-sm text-mute">
+                  No requests recorded yet. Click "Send 1 Request" or run the load test.
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- Footer -->
+  <footer class="bg-canvas border-t border-hairline mt-8">
+    <div class="max-w-[1200px] mx-auto px-6 py-8 flex flex-wrap items-center justify-between gap-4 text-xs text-body">
+      <div class="flex items-center gap-3">
+        <span class="font-semibold text-ink">Auto-Scaling Web Cluster</span>
+        <span class="text-mute">·</span>
+        <span class="font-mono text-mute">GET /health · GET /api/work?ms=150 · GET /api/cluster</span>
+      </div>
+      <div id="footerSummary" class="font-mono text-mute">min=2 · max=6 · Nginx upstream pool</div>
+    </div>
+  </footer>
+
+  <script>
+    (function () {
+      const POLL_MS = 1000;
+      let pollingEnabled = true;
+      let timerId = null;
+
+      const els = {
+        navPortText: document.getElementById('navPortText'),
+        headerStateWrap: document.getElementById('headerStateWrap'),
+        headerStateText: document.getElementById('headerStateText'),
+        headerSubtitle: document.getElementById('headerSubtitle'),
+        kpiInstances: document.getElementById('kpiInstances'),
+        kpiInstancesSub: document.getElementById('kpiInstancesSub'),
+        kpiRps: document.getElementById('kpiRps'),
+        kpiRpsSub: document.getElementById('kpiRpsSub'),
+        kpiLatency: document.getElementById('kpiLatency'),
+        kpiLatencySub: document.getElementById('kpiLatencySub'),
+        kpiScalingState: document.getElementById('kpiScalingState'),
+        kpiScalingSub: document.getElementById('kpiScalingSub'),
+        instancesMeta: document.getElementById('instancesMeta'),
+        instancesGrid: document.getElementById('instancesGrid'),
+        timelineSvg: document.getElementById('timelineSvg'),
+        eventsList: document.getElementById('eventsList'),
+        recentRequestsBody: document.getElementById('recentRequestsBody'),
+        probeBanner: document.getElementById('probeBanner'),
+        probeBannerText: document.getElementById('probeBannerText'),
+        footerSummary: document.getElementById('footerSummary'),
+        workMsInput: document.getElementById('workMsInput'),
+        sendOneBtn: document.getElementById('sendOneBtn'),
+        sendBurstBtn: document.getElementById('sendBurstBtn'),
+        togglePollBtn: document.getElementById('togglePollBtn'),
+      };
+
+      const STATE_STYLES = {
+        steady: 'font-mono text-xs text-link-deep uppercase tracking-wide',
+        healthy: 'font-mono text-xs text-link-deep uppercase tracking-wide',
+        scaling_out: 'font-mono text-xs text-violet uppercase tracking-wide',
+        starting: 'font-mono text-xs text-violet uppercase tracking-wide',
+        scaling_in: 'font-mono text-xs text-warning-deep uppercase tracking-wide',
+        cooldown: 'font-mono text-xs text-warning-deep uppercase tracking-wide',
+        draining: 'font-mono text-xs text-warning-deep uppercase tracking-wide',
+        degraded: 'font-mono text-xs text-error-deep uppercase tracking-wide',
+        unhealthy: 'font-mono text-xs text-error-deep uppercase tracking-wide',
+        standalone: 'font-mono text-xs text-body uppercase tracking-wide',
+      };
+
+      const EVENT_ROW_STYLES = {
+        scale_out: 'border border-hairline border-l-2 border-l-violet bg-canvas',
+        scale_in: 'border border-hairline border-l-2 border-l-warning bg-canvas',
+        health: 'border border-hairline border-l-2 border-l-error bg-canvas',
+        info: 'border border-hairline border-l-2 border-l-ink bg-canvas',
+      };
+
+      function escapeHtml(val) {
+        return String(val ?? '')
+          .replace(/&/g, '&amp;')
+          .replace(/</g, '&lt;')
+          .replace(/>/g, '&gt;')
+          .replace(/"/g, '&quot;')
+          .replace(/'/g, '&#39;');
+      }
+
+      function formatTime(iso) {
+        if (!iso) return '--:--:--';
+        const d = new Date(iso);
+        if (Number.isNaN(d.getTime())) return String(iso);
+        return d.toLocaleTimeString([], { hour12: false });
+      }
+
+      function formatUptime(sec) {
+        const s = Math.max(0, Math.floor(Number(sec || 0)));
+        if (s < 60) return s + 's';
+        const m = Math.floor(s / 60);
+        const rem = s % 60;
+        return m + 'm ' + rem + 's';
+      }
+
+      function getStateStyle(state) {
+        const key = String(state || '').toLowerCase().replace(/-/g, '_');
+        return STATE_STYLES[key] || STATE_STYLES.standalone;
+      }
+
+      function formatStateLabel(state) {
+        const map = {
+          steady: 'Steady',
+          scaling_out: 'Scaling Out',
+          scaling_in: 'Scaling In',
+          cooldown: 'Cooldown',
+          degraded: 'Degraded',
+          standalone: 'Standalone',
+          healthy: 'Healthy',
+          starting: 'Starting',
+          draining: 'Draining',
+          unhealthy: 'Unhealthy',
+        };
+        return map[String(state || '').toLowerCase()] || String(state || 'Unknown');
+      }
+
+      function renderTimeline(history, maxInstances) {
+        const svg = els.timelineSvg;
+        const width = 560;
+        const height = 165;
+        const padLeft = 32;
+        const padRight = 28;
+        const padTop = 14;
+        const padBottom = 22;
+        const plotW = width - padLeft - padRight;
+        const plotH = height - padTop - padBottom;
+
+        if (!Array.isArray(history) || history.length < 2) {
+          svg.innerHTML =
+            '<text x="280" y="86" text-anchor="middle" fill="#8f8f8f" font-size="12" font-family="ui-monospace, monospace">Collecting timeline samples...</text>';
+          return;
+        }
+
+        const maxRps = Math.max(10, ...history.map((p) => Number(p.rps || 0)));
+        const maxInst = Math.max(maxInstances || 6, ...history.map((p) => Number(p.instances || 0)), 1);
+
+        const gridLines = [0, 0.5, 1]
+          .map((ratio) => {
+            const y = padTop + plotH * (1 - ratio);
+            const rpsTick = Math.round(maxRps * ratio);
+            return `
+              <line x1="${padLeft}" y1="${y.toFixed(1)}" x2="${width - padRight}" y2="${y.toFixed(1)}" stroke="#ebebeb" stroke-dasharray="3 3" />
+              <text x="${padLeft - 6}" y="${(y + 4).toFixed(1)}" text-anchor="end" fill="#8f8f8f" font-size="10" font-family="ui-monospace, monospace">${rpsTick}</text>
+            `;
+          })
+          .join('');
+
+        const rpsPoints = history.map((p, idx) => {
+          const x = padLeft + (idx / Math.max(1, history.length - 1)) * plotW;
+          const y = padTop + plotH * (1 - Math.min(1, Number(p.rps || 0) / maxRps));
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        });
+
+        const instPoints = history.map((p, idx) => {
+          const x = padLeft + (idx / Math.max(1, history.length - 1)) * plotW;
+          const y = padTop + plotH * (1 - Math.min(1, Number(p.instances || 0) / maxInst));
+          return `${x.toFixed(1)},${y.toFixed(1)}`;
+        });
+
+        const areaPoints = [
+          `${padLeft},${padTop + plotH}`,
+          ...rpsPoints,
+          `${padLeft + plotW},${padTop + plotH}`,
+        ].join(' ');
+
+        const firstLabel = formatTime(history[0].timestamp);
+        const lastLabel = formatTime(history[history.length - 1].timestamp);
+
+        svg.innerHTML = `
+          ${gridLines}
+          <polygon points="${areaPoints}" fill="rgba(0, 112, 243, 0.08)" />
+          <polyline fill="none" stroke="#0070f3" stroke-width="2" stroke-linejoin="round" points="${rpsPoints.join(' ')}" />
+          <polyline fill="none" stroke="#171717" stroke-width="1.75" stroke-dasharray="4 3" stroke-linejoin="round" points="${instPoints.join(' ')}" />
+          <text x="${width - padRight + 6}" y="${padTop + 6}" fill="#171717" font-size="10" font-family="ui-monospace, monospace">${maxInst}</text>
+          <text x="${width - padRight + 6}" y="${padTop + plotH}" fill="#8f8f8f" font-size="10" font-family="ui-monospace, monospace">0</text>
+          <text x="${padLeft}" y="${height - 5}" fill="#8f8f8f" font-size="10" font-family="ui-monospace, monospace">${escapeHtml(firstLabel)}</text>
+          <text x="${width - padRight}" y="${height - 5}" text-anchor="end" fill="#8f8f8f" font-size="10" font-family="ui-monospace, monospace">${escapeHtml(lastLabel)}</text>
+        `;
+      }
+
+      function renderCluster(data) {
+        const instances = Array.isArray(data.instances) ? data.instances : [];
+        const metrics = data.metrics || {};
+        const thresholds = data.thresholds || {};
+        const cooldown = data.cooldown || {};
+
+        const healthyCount = instances.filter((i) => i.status === 'healthy').length;
+        const activeCount = data.activeInstances ?? instances.length;
+        const maxInst = data.maxInstances ?? 6;
+        const minInst = data.minInstances ?? 2;
+
+        const stateKey = data.scalingState || 'steady';
+        els.headerStateWrap.className = getStateStyle(stateKey);
+        els.headerStateText.textContent = formatStateLabel(stateKey);
+
+        if (data.mode === 'standalone') {
+          els.navPortText.textContent = `direct (${data.servedByInstanceId || 'app'})`;
+          els.headerSubtitle.textContent = `Direct Instance Mode (${data.servedByInstanceId}) · Start scaler for Nginx load balancing`;
+        } else {
+          const port = data.nginxPort || 8080;
+          els.navPortText.textContent = `proxy :${port}`;
+          els.headerSubtitle.textContent = `Nginx Load Balancer (:${port}) · Stateless Node.js Runtime`;
+        }
+
+        els.kpiInstances.textContent = `${activeCount} / ${maxInst}`;
+        els.kpiInstancesSub.textContent = `min=${minInst} · max=${maxInst} · healthy=${healthyCount}`;
+
+        const rps = Number(metrics.rps || 0);
+        const rpsPerInst = Number(metrics.rpsPerInstance || 0);
+        els.kpiRps.innerHTML = `${rps.toFixed(1)} <span class="text-base font-normal text-mute tracking-normal">req/s</span>`;
+        els.kpiRpsSub.textContent = `${rpsPerInst.toFixed(1)}/inst · Total: ${metrics.totalRequests ?? 0}`;
+
+        const avgLat = Number(metrics.avgResponseTimeMs || 0);
+        els.kpiLatency.innerHTML = `${avgLat.toFixed(1)} <span class="text-base font-normal text-mute tracking-normal">ms</span>`;
+        const outRps = thresholds.scaleOutRpsPerInstance ?? '--';
+        const outLat = thresholds.scaleOutLatencyMs ?? '--';
+        els.kpiLatencySub.textContent = `Scale-out > ${outRps} rps/inst or > ${outLat} ms`;
+
+        const cdRemaining = Number(cooldown.remainingSec || 0);
+        els.kpiScalingState.textContent =
+          cdRemaining > 0 ? `${formatStateLabel(stateKey)} (${cdRemaining.toFixed(0)}s)` : formatStateLabel(stateKey);
+        els.kpiScalingSub.textContent = data.lastScalingReason || 'Monitoring cluster load';
+        els.footerSummary.textContent = `min=${minInst} · max=${maxInst} · ${instances.length} active worker${instances.length === 1 ? '' : 's'}`;
+
+        const totalInstanceReqs = instances.reduce((acc, item) => acc + Number(item.requestCount || 0), 0);
+        els.instancesMeta.textContent = `${instances.length} managed worker${instances.length === 1 ? '' : 's'} · ${totalInstanceReqs} routed requests`;
+
+        if (instances.length === 0) {
+          els.instancesGrid.innerHTML =
+            '<div class="hairline-card p-6 col-span-full text-center text-sm text-mute">No backend instances registered yet.</div>';
+        } else {
+          els.instancesGrid.innerHTML = instances
+            .map((inst) => {
+              const reqCount = Number(inst.requestCount || 0);
+              const sharePct = totalInstanceReqs > 0 ? Math.round((reqCount / totalInstanceReqs) * 100) : 0;
+              const instAvgMs = Number(inst.avgResponseTimeMs || 0);
+              const healthCheckMs = inst.lastHealthLatencyMs != null ? `${Number(inst.lastHealthLatencyMs).toFixed(1)} ms` : '--';
+              const instStyleClass = getStateStyle(inst.status);
+
+              return `
+                <article class="hairline-card p-6 transition-colors hover:border-faint">
+                  <div class="flex items-center justify-between gap-2 mb-2.5">
+                    <span class="font-mono text-sm font-semibold text-ink">${escapeHtml(inst.instanceId)}</span>
+                    <span class="${instStyleClass}">${escapeHtml(formatStateLabel(inst.status))}</span>
+                  </div>
+
+                  <div class="flex flex-wrap items-center gap-x-3 gap-y-1 font-mono text-xs text-mute mb-4">
+                    <span>${escapeHtml(inst.host || '127.0.0.1')}:${escapeHtml(inst.port)}</span>
+                    <span>PID ${escapeHtml(inst.pid ?? '--')}</span>
+                    <span>Up ${escapeHtml(formatUptime(inst.uptimeSec))}</span>
+                  </div>
+
+                  <div class="grid grid-cols-2 gap-2.5 mb-4">
+                    <div class="rounded-sm bg-hairline-soft px-3 py-2.5">
+                      <p class="mono-eyebrow text-[10px] text-mute">Requests</p>
+                      <p class="mt-0.5 text-lg font-semibold tabular-nums text-ink">${reqCount}</p>
+                    </div>
+                    <div class="rounded-sm bg-hairline-soft px-3 py-2.5">
+                      <p class="mono-eyebrow text-[10px] text-mute">Avg Latency</p>
+                      <p class="mt-0.5 text-lg font-semibold tabular-nums text-ink">${instAvgMs.toFixed(1)} <span class="text-xs font-normal text-mute">ms</span></p>
+                    </div>
+                  </div>
+
+                  <div class="h-1.5 w-full rounded-sm bg-hairline-soft overflow-hidden">
+                    <div class="h-full bg-ink transition-all duration-300" style="width: ${sharePct}%;"></div>
+                  </div>
+
+                  <div class="mt-2 flex items-center justify-between font-mono text-[11px] text-mute">
+                    <span>Share ${sharePct}%</span>
+                    <span>Probe ${escapeHtml(healthCheckMs)}</span>
+                  </div>
+                </article>
+              `;
+            })
+            .join('');
+        }
+
+        renderTimeline(data.history || [], maxInst);
+
+        const events = Array.isArray(data.events) ? data.events : [];
+        if (events.length === 0) {
+          els.eventsList.innerHTML = '<div class="py-8 text-center text-sm text-mute">No scaling events logged yet.</div>';
+        } else {
+          els.eventsList.innerHTML = events
+            .slice(0, 20)
+            .map((ev) => {
+              const rowClass = EVENT_ROW_STYLES[ev.type] || EVENT_ROW_STYLES.info;
+              return `
+                <div class="${rowClass} rounded-sm px-3 py-2 text-xs leading-relaxed text-ink">
+                  <span class="font-mono text-[11px] text-mute mr-1.5">${escapeHtml(formatTime(ev.timestamp))}</span>
+                  <span>${escapeHtml(ev.message)}</span>
+                </div>
+              `;
+            })
+            .join('');
+        }
+
+        const recent = Array.isArray(data.recentRequests) ? data.recentRequests : [];
+        if (recent.length === 0) {
+          els.recentRequestsBody.innerHTML =
+            '<tr><td colspan="6" class="py-8 px-4 text-center text-sm text-mute">No requests recorded yet. Click "Send 1 Request" or run the load test.</td></tr>';
+        } else {
+          els.recentRequestsBody.innerHTML = recent
+            .slice(0, 12)
+            .map((r) => {
+              const statusNum = Number(r.status);
+              const statusClass = statusNum >= 500 ? 'text-error-deep font-semibold' : 'text-link font-medium';
+              return `
+                <tr class="hover:bg-canvas transition-colors">
+                  <td class="py-2.5 px-4 font-mono text-xs text-mute whitespace-nowrap">${escapeHtml(formatTime(r.timestamp))}</td>
+                  <td class="py-2.5 px-4 font-mono text-xs text-ink whitespace-nowrap">${escapeHtml(r.method || 'GET')} ${escapeHtml(r.uri || '/api/work')}</td>
+                  <td class="py-2.5 px-4 font-mono text-xs whitespace-nowrap ${statusClass}">${escapeHtml(r.status)}</td>
+                  <td class="py-2.5 px-4 font-mono text-xs text-ink whitespace-nowrap">${escapeHtml(r.instanceId || '--')}</td>
+                  <td class="py-2.5 px-4 font-mono text-xs text-body whitespace-nowrap">${escapeHtml(r.upstreamAddr || '--')}</td>
+                  <td class="py-2.5 px-4 font-mono text-xs text-ink text-right tabular-nums whitespace-nowrap">${Number(r.responseTimeMs || 0).toFixed(1)} ms</td>
+                </tr>
+              `;
+            })
+            .join('');
+        }
+      }
+
+      async function fetchClusterState() {
+        try {
+          const res = await fetch('/api/cluster', { cache: 'no-store' });
+          if (!res.ok) {
+            throw new Error('HTTP ' + res.status);
+          }
+          const data = await res.json();
+          renderCluster(data);
+        } catch (err) {
+          els.headerStateWrap.className = getStateStyle('unhealthy');
+          els.headerStateText.textContent = 'Offline';
+          els.kpiScalingSub.textContent = 'Failed to fetch /api/cluster: ' + err.message;
+        }
+      }
+
+      function schedulePoll() {
+        if (timerId) clearTimeout(timerId);
+        if (!pollingEnabled) return;
+        timerId = setTimeout(async () => {
+          await fetchClusterState();
+          schedulePoll();
+        }, POLL_MS);
+      }
+
+      function showProbeBanner(text) {
+        els.probeBannerText.textContent = text;
+        els.probeBanner.classList.remove('hidden');
+        els.probeBanner.classList.add('flex');
+      }
+
+      async function sendWorkBatch(count) {
+        const ms = Math.max(0, Math.min(5000, Number(els.workMsInput.value || 150)));
+        els.sendOneBtn.disabled = true;
+        els.sendBurstBtn.disabled = true;
+        try {
+          const tasks = Array.from({ length: count }, () =>
+            fetch(`/api/work?ms=${encodeURIComponent(ms)}`, { cache: 'no-store' }).then((r) => r.json())
+          );
+          const results = await Promise.all(tasks);
+          const counts = {};
+          let totalMs = 0;
+          for (const item of results) {
+            const id = item.instanceId || 'unknown';
+            counts[id] = (counts[id] || 0) + 1;
+            totalMs += Number(item.responseTimeMs || 0);
+          }
+          const summary = Object.entries(counts)
+            .sort((a, b) => a[0].localeCompare(b[0]))
+            .map(([id, n]) => `${id}: ${n}`)
+            .join(', ');
+          const avg = results.length ? (totalMs / results.length).toFixed(1) : '0.0';
+          showProbeBanner(
+            `Completed ${count} request${count > 1 ? 's' : ''} (avg ${avg} ms) -> Distribution: ${summary}`
+          );
+          await fetchClusterState();
+        } catch (err) {
+          showProbeBanner(`Request error: ${err.message}`);
+        } finally {
+          els.sendOneBtn.disabled = false;
+          els.sendBurstBtn.disabled = false;
+        }
+      }
+
+      els.sendOneBtn.addEventListener('click', () => sendWorkBatch(1));
+      els.sendBurstBtn.addEventListener('click', () => sendWorkBatch(15));
+      els.togglePollBtn.addEventListener('click', () => {
+        pollingEnabled = !pollingEnabled;
+        els.togglePollBtn.textContent = pollingEnabled ? 'Pause Polling' : 'Resume Polling';
+        if (pollingEnabled) {
+          fetchClusterState().then(schedulePoll);
+        } else if (timerId) {
+          clearTimeout(timerId);
+        }
+      });
+
+      fetchClusterState().then(schedulePoll);
+    })();
+  </script>
+</body>
+</html>
